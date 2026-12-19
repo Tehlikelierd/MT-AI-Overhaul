@@ -1050,17 +1050,18 @@ static void TestVehicleCapabilityAndHandling() {
     {
         auto muhan = ClassifyVehicleCapability("Muhan_Police_C", 3, 1.0f);
         auto duro = ClassifyVehicleCapability("Duro_C", 2, 1.0f);
-        auto nuke = ClassifyVehicleCapability("NukePolice_C", 2, 1.0f);
+        auto nuke = ClassifyVehicleCapability("NukePolice_C", 1, 0.5f);
         auto gunthoo = ClassifyVehicleCapability("Gunthoo_Police_C", 1, 0.9f);
         auto zydro = ClassifyVehicleCapability("Zydro_Police_C", 1, 0.5f);
         auto inter = ClassifyVehicleCapability("PoliceInterceptor1_C", 1, 0.5f);
         auto sedan = ClassifyVehicleCapability("Police_C", 1, 0.5f);
         Check(muhan.offroadCapable && muhan.is4WDChassis &&
               duro.offroadCapable && duro.is4WDChassis &&
-              nuke.offroadCapable && gunthoo.offroadCapable &&
+              !nuke.isHeavyRhino && !nuke.offroadCapable && nuke.maxPursuitSpeedCmS >= 6000.0f &&
+              gunthoo.offroadCapable &&
               !zydro.offroadCapable && !inter.offroadCapable && !sedan.offroadCapable &&
               !sedan.is4WDChassis,
-              "R3 ClassifyVehicleCapability separates offroad/4WD vs paved sedans");
+              "R3/V7 ClassifyVehicleCapability separates offroad/4WD Rhinos vs paved fast pursuers");
     }
 
     // 2. pavedOnly A* with 3.5x unpaved-start exit + 2-way PredictAheadNode
@@ -3040,10 +3041,12 @@ static void TestV6OverhaulFixesAndFeatures() {
         in.gear = 4; in.neutralGear = 1;
         in.pursuit = true;
         in.aLatMaxMs2 = 7.5f;
+        in.absSteer = 0.35f;
+        in.roadCurvatureRadPerM = 0.008f;
         in.yawRateRadS = 0.25f; // 28 m/s * 0.25 = 7.0 m/s^2 (93% of grip!)
         LongiOutput out = ComputeLongitudinalControl(in);
-        Check(out.throttle < 0.65f && out.throttle >= 0.20f,
-              "V6 Kamm friction circle trims corner throttle near lateral grip ceiling");
+        Check(out.throttle < 0.65f && out.throttle >= 0.50f,
+              "V6/V7 Kamm friction circle trims genuine corner throttle near lateral grip ceiling");
     }
 
     // 3. Body-slip countersteer engages at 6 deg (fixes old 15.5 deg OptSlip deadband bug)
@@ -3121,6 +3124,136 @@ static void TestV6OverhaulFixesAndFeatures() {
     }
 }
 
+static void TestV7FeedbackOverhaul() {
+    using namespace ai;
+    std::printf("TestV7FeedbackOverhaul...\n");
+
+    // 1. Starter pulse + 6s cooldown state machine
+    {
+        StarterPulseState st{};
+        bool call = false, on = false;
+        // Stalled engine triggers ON edge
+        UpdateStarterPulse(st, false, false, 0.0f, 0.0f, 0.05f, call, on);
+        Check(call && on && st.starterEngaged, "V7 Starter fires ON edge when ignition is off");
+        // Subsequent tick while active does not spam SetEngineStarter
+        UpdateStarterPulse(st, false, false, 100.0f, 0.0f, 0.10f, call, on);
+        Check(!call && st.starterEngaged, "V7 Starter does not spam calls during active pulse");
+        // Engine catches -> OFF edge + 6s cooldown
+        UpdateStarterPulse(st, true, false, 850.0f, 0.0f, 0.05f, call, on);
+        Check(call && !on && !st.starterEngaged && st.cooldownTimer >= 5.9f,
+              "V7 Starter emits OFF edge on engine catch and enters 6s cooldown");
+        // During cooldown, stalled reading does NOT re-crank
+        UpdateStarterPulse(st, false, false, 0.0f, 0.0f, 1.0f, call, on);
+        Check(!call && !st.starterEngaged, "V7 Starter respects 6s cooldown");
+        // Electric vehicle never cranks
+        StarterPulseState ev{};
+        UpdateStarterPulse(ev, false, true, 0.0f, 0.0f, 0.05f, call, on);
+        Check(!call && !ev.starterEngaged, "V7 Starter never cranks electric vehicles");
+    }
+
+    // 2. Same-direction lead-chase U-turn suppression
+    {
+        bool supSame = ShouldSuppressSameDirectionUTurn(-0.85f, 1.0f, 0.0f, 0.95f, 0.1f, 2200.0f);
+        bool supOpp  = ShouldSuppressSameDirectionUTurn(-0.85f, 1.0f, 0.0f, -0.95f, 0.1f, 2200.0f);
+        bool supPass = ShouldSuppressSameDirectionUTurn(+0.70f, 1.0f, 0.0f, 0.95f, 0.1f, 2200.0f);
+        Check(supSame && !supOpp && !supPass,
+              "V7 Same-direction lead-chase suppresses U-turn until player reverses or passes");
+    }
+
+    // 3. 3-Stage J-Turn Reverse U-Turn
+    {
+        JTurnReverseState st{ 0.0f, 0.0f, 2.8f };
+        JTurnReverseInput in{};
+        in.isStuckEscape = false;
+        in.gear = 3; in.neutralGear = 1; // forward 2nd gear
+        in.fwdSpeedCmS = 800.0f;
+        in.dotToPlayer = -0.90f;
+        in.reverseSteerSign = 1.0f;
+        in.dt = 0.25f;
+        // Braking stage does NOT consume inGearSec
+        auto o0 = EvaluateJTurnReverse(st, in);
+        Check(o0.brake >= 0.80f && st.inGearSec == 0.0f && !o0.finished,
+              "V7 J-Turn braking phase does not burn reverse timer");
+        // Slow enough to request Reverse gear
+        in.fwdSpeedCmS = 100.0f;
+        auto o1 = EvaluateJTurnReverse(st, in);
+        Check(o1.desiredGear == 0 && st.inGearSec == 0.0f && !o1.finished,
+              "V7 J-Turn requests Reverse gear before counting reverse duration");
+        // Now in Reverse gear: Stage 1 launch
+        in.gear = 0; in.fwdSpeedCmS = -250.0f;
+        auto o2 = EvaluateJTurnReverse(st, in);
+        Check(o2.throttle >= 0.85f && std::fabs(o2.steer) <= 0.30f && st.inGearSec > 0.0f,
+              "V7 J-Turn Stage 1 launches cleanly in reverse");
+        // Advance into Stage 2 whip
+        in.fwdSpeedCmS = -650.0f;
+        for (int k = 0; k < 4; ++k) EvaluateJTurnReverse(st, in);
+        auto o3 = EvaluateJTurnReverse(st, in);
+        Check(std::fabs(o3.steer) >= 0.99f && !o3.finished,
+              "V7 J-Turn Stage 2 applies full-lock whip steer");
+        // Nose swings around toward player -> clean exit to 1st gear
+        in.dotToPlayer = 0.55f;
+        auto o4 = EvaluateJTurnReverse(st, in);
+        Check(o4.finished && o4.desiredGear == 2,
+              "V7 J-Turn exits into 1st gear once nose faces player");
+    }
+
+    // 4. Kamm straight-road non-trigger (no T=0.22 choke on straights)
+    {
+        LongiInput in{};
+        in.speedCmS = 2800.0f; in.fwdSpeedCmS = 2800.0f; in.targetSpeedCmS = 4500.0f;
+        in.gear = 4; in.neutralGear = 1; in.pursuit = true; in.aLatMaxMs2 = 7.5f;
+        in.absSteer = 0.05f; in.roadCurvatureRadPerM = 0.0005f; in.yawRateRadS = 0.25f;
+        LongiOutput out = ComputeLongitudinalControl(in);
+        Check(out.throttle >= 0.95f && out.brake == 0.0f,
+              "V7 Kamm circle does not choke throttle on straight roads");
+    }
+
+    // 5. Rhino missed-pass despawn timer
+    {
+        bool engaged = false;
+        float missed = 0.0f;
+        // Far ahead: not engaged yet
+        Check(!UpdateRhinoMissedPassTimer(engaged, missed, 25000.0f, 0.95f, 1.0f) && !engaged,
+              "V7 Rhino missed-pass waits until Rhino closes < 120m");
+        // Closes to 50m ahead -> engaged
+        Check(!UpdateRhinoMissedPassTimer(engaged, missed, 5000.0f, 0.90f, 0.5f) && engaged,
+              "V7 Rhino marks engaged once within 120m");
+        // Player passes Rhino -> accumulates 12s behind
+        bool pruned = false;
+        for (int i = 0; i < 60; ++i) {
+            if (UpdateRhinoMissedPassTimer(engaged, missed, 8000.0f, -0.80f, 0.25f)) {
+                pruned = true; break;
+            }
+        }
+        Check(pruned, "V7 Rhino despawns after 12s behind player following missed pass");
+        // Immediate despawn if > 220m behind after pass
+        float missed2 = 0.0f;
+        Check(UpdateRhinoMissedPassTimer(engaged, missed2, 23000.0f, -0.90f, 0.1f),
+              "V7 Rhino despawns immediately if > 220m behind player after missed pass");
+    }
+
+    // 6. Small pursuer roster selector + full unit speed verification
+    {
+        Check(SelectSmallPursuerKind(1, 0) == PoliceSpawnKind::PoliceSedan &&
+              SelectSmallPursuerKind(3, 0) == PoliceSpawnKind::NukeGT &&
+              SelectSmallPursuerKind(3, 1) == PoliceSpawnKind::ZydroPolice &&
+              SelectSmallPursuerKind(3, 2) == PoliceSpawnKind::PoliceSedan &&
+              SelectSmallPursuerKind(3, 3) == PoliceSpawnKind::PoliceInterceptor,
+              "V7 SelectSmallPursuerKind rotates Police_C, NukePolice_C, Zydro_Police_C, Interceptor");
+
+        auto pol   = ClassifyVehicleCapability("Police_C", 1, 0.5f);
+        auto nuke  = ClassifyVehicleCapability("NukePolice_C", 1, 0.5f);
+        auto zydro = ClassifyVehicleCapability("Zydro_Police_C", 1, 0.5f);
+        auto inter = ClassifyVehicleCapability("PoliceInterceptor1_C", 1, 0.5f);
+        auto muhan = ClassifyVehicleCapability("Muhan_Police_C", 3, 1.0f);
+        auto duro  = ClassifyVehicleCapability("Duro_C", 2, 1.0f);
+        Check(pol.maxPursuitSpeedCmS >= 5600.0f && nuke.maxPursuitSpeedCmS >= 6400.0f &&
+              zydro.maxPursuitSpeedCmS >= 6400.0f && inter.maxPursuitSpeedCmS >= 6200.0f &&
+              muhan.maxPursuitSpeedCmS >= 4700.0f && duro.maxPursuitSpeedCmS >= 4800.0f,
+              "V7 All police unit speed profiles meet upgraded pursuit targets");
+    }
+}
+
 int main() {
     std::printf("mt_plugin_aioverhaul comprehensive unit tests (Phases 1-5 + Full Pursuit Polish)\n\n");
     TestVehicleDispatcher();
@@ -3151,6 +3284,7 @@ int main() {
     TestV3AlliedAvoidanceStrictOffroadAndBoxingUpgrades();
     TestV4OffroadCBFChordAndStickyBust();
     TestV6OverhaulFixesAndFeatures();
+    TestV7FeedbackOverhaul();
     std::printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

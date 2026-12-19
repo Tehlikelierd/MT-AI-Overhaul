@@ -515,6 +515,16 @@ struct WorldMapBounds {
     char mapId[64]{};
 };
 
+enum class PoliceSpawnKind : uint8_t {
+    MuhanRhino = 0,
+    DuroRhino,
+    PoliceSedan,
+    NukeGT,
+    ZydroPolice,
+    PoliceInterceptor
+};
+const char* PoliceSpawnKindName(PoliceSpawnKind kind);
+
 class UEBridge {
 public:
     static constexpr const char* kSetGearSig =
@@ -618,8 +628,11 @@ public:
     uintptr_t ResolveDuroClass() const;
     uintptr_t ResolvePoliceControllerBPClass() const;
     uintptr_t ResolvePoliceSuspectGEClass() const;
+    uintptr_t ResolvePoliceVehicleClass(PoliceSpawnKind kind) const;
     uintptr_t SpawnBlackMuhanRhino(Vec3 loc, float yawDeg) const;
     uintptr_t SpawnGroundSnappedPoliceVehicle(bool isDuro, Vec3 rawRoadLoc, float yawDeg, float& outGroundZ) const;
+    uintptr_t SpawnGroundSnappedPoliceVehicleKind(PoliceSpawnKind kind, Vec3 rawRoadLoc, float yawDeg,
+                                                  float& outGroundZ, Vec3 initialVelCmS = Vec3{ 0.0f, 0.0f, 0.0f }) const;
     bool ApplyUndercoverLook(uintptr_t vehicle, bool isDuro) const;
     bool ApplyChassisPretuning(uintptr_t vehicle);
     bool IsVehiclePretuned(uintptr_t vehicle) const;
@@ -650,6 +663,10 @@ private:
     mutable std::atomic<uintptr_t> m_muhanPoliceClass{0};
     mutable std::atomic<uintptr_t> m_muhanCivClass{0};
     mutable std::atomic<uintptr_t> m_duroClass{0};
+    mutable std::atomic<uintptr_t> m_policeSedanClass{0};
+    mutable std::atomic<uintptr_t> m_nukePoliceClass{0};
+    mutable std::atomic<uintptr_t> m_zydroPoliceClass{0};
+    mutable std::atomic<uintptr_t> m_interceptorClass{0};
     mutable std::atomic<uintptr_t> m_policeCtrlBPClass{0};
     mutable std::atomic<uintptr_t> m_policeSuspectGEClass{0};
     mutable uintptr_t m_cachedPoliceSirenSound = 0;

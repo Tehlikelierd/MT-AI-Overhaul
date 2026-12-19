@@ -286,10 +286,20 @@ struct DirectorSnapshot {
 enum class RhinoPruneReason : uint8_t {
     None = 0,
     Distance450m,
-    Unticked15s
+    Unticked15s,
+    MissedPass
 };
 
 RhinoPruneReason EvaluateRhinoPrune(float distToPlayerCm, uint64_t untickedMs);
+
+// V7 Pure testable Rhino missed-pass despawn timer:
+// Once a Rhino closes < 120 m, if it ends up behind the player (dot < -0.35) and > 25 m away,
+// despawn immediately if > 220 m behind or after 12 s without re-closing.
+bool UpdateRhinoMissedPassTimer(bool& engagedClose, float& missedPassSec,
+                                float distToPlayerCm, float dotPlayerFwdToRhino, float dt);
+
+// V7 Pure testable small-pursuer roster selector by Heat & rotation index
+PoliceSpawnKind SelectSmallPursuerKind(int heat, uint32_t rotationIdx);
 
 // Pure testable world-authority, GC-destroy, SEH fault governor & subsystem budget helpers
 bool EvaluateWorldAuthority(uintptr_t worldPtr, uintptr_t authorityGameModePtr);
@@ -329,6 +339,7 @@ public:
     static constexpr size_t kMaxUnits = 32;
     static constexpr size_t kMaxTeleportSpots = 16;
     static constexpr size_t kMaxActiveRhinos = 4;
+    static constexpr size_t kMaxSpawnedPursuers = 8;
 
     static PursuitDirector& Get();
 
@@ -364,6 +375,7 @@ public:
     PackRole GetAssignedRole(uintptr_t vehicle) const;
     bool IsUnitOverBudget(uintptr_t vehicle) const;
     bool IsTrackedRhino(uintptr_t vehicle) const;
+    bool IsTrackedSmallPursuer(uintptr_t vehicle) const;
     bool HasActiveRhinoType(bool isDuro) const;
     int ActiveRhinoCount() const;
     void RegisterSpawnedRhino(uintptr_t vehicle, bool isDuro, float groundZ);
@@ -407,7 +419,8 @@ public:
     void SetPerfPreset(PerfPreset p);
     void CyclePerfPreset();
     void ApplyEngineCVarsNow();
-    bool TrySpawnRhinoAhead(float aheadDistCm = 20000.0f, bool forceDuro = false);
+    bool TrySpawnRhinoAhead(float aheadDistCm = 29000.0f, bool forceDuro = false);
+    bool TrySpawnSmallPursuerAhead(float aheadDistCm = 28000.0f);
 
     DirectorSnapshot Snapshot() const;
 
@@ -447,6 +460,8 @@ private:
         uint64_t lastRetryMs = 0;
         bool groundChecked = false;
         float expectedGroundZ = 0.0f;
+        bool engagedClose = false;
+        float missedPassSec = 0.0f;
     };
 
     void TickFrameImpl(float dt);
@@ -457,6 +472,8 @@ private:
     void TriggerBusted();
     void TriggerEvaded();
     void RemoveActiveRhino(uintptr_t vehicle);
+    void RemoveTrackedSmallPursuer(uintptr_t vehicle);
+    void RegisterSpawnedSmallPursuer(uintptr_t vehicle);
 
     DirectorConfig m_cfg{};
     PerfPreset m_preset = PerfPreset::Enhanced;
@@ -480,6 +497,8 @@ private:
     float m_rhinoSpawnCooldown = 0.0f;
     float m_muhanCooldownSec = 0.0f;
     float m_duroCooldownSec = 0.0f;
+    float m_smallPursuerCooldownSec = 0.0f;
+    uint32_t m_smallPursuerRot = 0;
     float m_vanillaGrantRetryTimer = 0.0f;
     float m_clearGraceTimer = 0.0f;
     bool m_playerInWater = false;
@@ -517,6 +536,7 @@ private:
     DistanceGCState m_gcState{};
     std::array<UnitRecord, kMaxUnits> m_units{};
     std::array<ActiveRhinoSlot, kMaxActiveRhinos> m_activeRhinos{};
+    std::array<uintptr_t, kMaxSpawnedPursuers> m_spawnedPursuers{};
     std::array<TeleportReservation, kMaxTeleportSpots> m_recentTeleports{};
     std::array<NearbyVehicleSample, 32> m_cachedTraffic{};
     int m_cachedTrafficCount = 0;

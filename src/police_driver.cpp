@@ -125,37 +125,44 @@ VehicleCapabilityProfile ClassifyVehicleCapability(const char* className, int di
     if (p.isMuhan) {
         p.offroadCapable = true;
         p.isHeavyRhino = true;
-        p.aLatMaxMs2 = 5.90f;
-        p.aBrakeMaxMs2 = 5.40f;
-        p.maxPursuitSpeedCmS = 4050.0f;
+        p.aLatMaxMs2 = 6.35f;
+        p.aBrakeMaxMs2 = 5.75f;
+        p.maxPursuitSpeedCmS = 4700.0f;
     } else if (p.isDuro) {
         p.offroadCapable = true;
         p.isHeavyRhino = true;
-        p.aLatMaxMs2 = 5.95f;
-        p.aBrakeMaxMs2 = 5.45f;
-        p.maxPursuitSpeedCmS = 4150.0f;
+        p.aLatMaxMs2 = 6.45f;
+        p.aBrakeMaxMs2 = 5.80f;
+        p.maxPursuitSpeedCmS = 4800.0f;
     } else if (isNuke) {
-        p.offroadCapable = true;
-        p.isHeavyRhino = true;
-        p.aLatMaxMs2 = 5.60f;
-        p.aBrakeMaxMs2 = 5.10f;
-        p.maxPursuitSpeedCmS = 3800.0f;
+        // V7: NukePolice_C (Nuke GT) is a high-speed sports interceptor, not a heavy Rhino
+        p.offroadCapable = false;
+        p.isHeavyRhino = false;
+        p.aLatMaxMs2 = 8.60f;
+        p.aBrakeMaxMs2 = 7.20f;
+        p.maxPursuitSpeedCmS = 6400.0f;
     } else if (isGunthoo) {
         p.offroadCapable = true;
         p.isBikeOrATV = true;
-        p.aLatMaxMs2 = 6.80f;
-        p.aBrakeMaxMs2 = 5.80f;
-        p.maxPursuitSpeedCmS = 3900.0f;
-    } else if (isInterceptor || p.isZydro) {
+        p.aLatMaxMs2 = 7.00f;
+        p.aBrakeMaxMs2 = 6.00f;
+        p.maxPursuitSpeedCmS = 4200.0f;
+    } else if (p.isZydro) {
         p.offroadCapable = false;
-        p.aLatMaxMs2 = 8.10f;
-        p.aBrakeMaxMs2 = 6.80f;
-        p.maxPursuitSpeedCmS = 5800.0f;
+        p.aLatMaxMs2 = 8.50f;
+        p.aBrakeMaxMs2 = 7.10f;
+        p.maxPursuitSpeedCmS = 6400.0f;
+    } else if (isInterceptor) {
+        p.offroadCapable = false;
+        p.aLatMaxMs2 = 8.40f;
+        p.aBrakeMaxMs2 = 7.00f;
+        p.maxPursuitSpeedCmS = 6200.0f;
     } else {
+        // Police_C, Elisa_Police_C, Elisa2_Police_C
         p.offroadCapable = false;
-        p.aLatMaxMs2 = 7.35f;
-        p.aBrakeMaxMs2 = 6.20f;
-        p.maxPursuitSpeedCmS = 4650.0f;
+        p.aLatMaxMs2 = 8.05f;
+        p.aBrakeMaxMs2 = 6.75f;
+        p.maxPursuitSpeedCmS = 5600.0f;
     }
 
     if (p.is4WDChassis && offroadFriction >= 0.85f) {
@@ -274,26 +281,26 @@ RoadEdgeBarrierOutput ApplyRoadEdgeBarrierShield(const RoadEdgeBarrierInput& in)
 
     const float effLeft = (std::min)(dL, predLeft);
     const float effRight = (std::min)(dR, predRight);
-    if (effLeft < 130.0f && dL <= dR) {
-        const float u = ClampF((130.0f - effLeft) / 130.0f, 0.0f, 1.0f);
-        const float minSafeSteer = -0.15f * (1.0f - u) + 0.48f * u;
+    if (effLeft < 115.0f && dL <= dR) {
+        const float u = ClampF((115.0f - effLeft) / 115.0f, 0.0f, 1.0f);
+        const float minSafeSteer = -0.12f * (1.0f - u) + 0.36f * u;
         if (out.steer < minSafeSteer) {
             out.steer = minSafeSteer;
             out.active = true;
         }
-        if (predLeft < 30.0f && in.speedCmS > 700.0f && in.roadLatVelCmS < -150.0f) {
-            out.emergencyBrake = ClampF(0.45f + 0.35f * u, 0.45f, 0.80f);
+        if (dL < 60.0f && predLeft < 15.0f && in.speedCmS > 900.0f && in.roadLatVelCmS < -220.0f) {
+            out.emergencyBrake = ClampF(0.45f + 0.15f * u, 0.45f, 0.60f);
             out.active = true;
         }
-    } else if (effRight < 130.0f) {
-        const float u = ClampF((130.0f - effRight) / 130.0f, 0.0f, 1.0f);
-        const float maxSafeSteer = +0.15f * (1.0f - u) - 0.48f * u;
+    } else if (effRight < 115.0f) {
+        const float u = ClampF((115.0f - effRight) / 115.0f, 0.0f, 1.0f);
+        const float maxSafeSteer = +0.12f * (1.0f - u) - 0.36f * u;
         if (out.steer > maxSafeSteer) {
             out.steer = maxSafeSteer;
             out.active = true;
         }
-        if (predRight < 30.0f && in.speedCmS > 700.0f && in.roadLatVelCmS > +150.0f) {
-            out.emergencyBrake = ClampF(0.45f + 0.35f * u, 0.45f, 0.80f);
+        if (dR < 60.0f && predRight < 15.0f && in.speedCmS > 900.0f && in.roadLatVelCmS > +220.0f) {
+            out.emergencyBrake = ClampF(0.45f + 0.15f * u, 0.45f, 0.60f);
             out.active = true;
         }
     }
@@ -429,10 +436,10 @@ void UpdateTireGripAwareness(TireGripAwareness& st, bool isHeavyRhino, bool onRo
                              float fwdSpeedCmS, float latSpeedCmS, float yawRateRadS,
                              float absSteer, float dt, float optimalSlipDeg) {
     dt = ClampF(dt, 0.001f, 0.12f);
-    const float maxCap = isHeavyRhino ? 6.80f : 8.60f;
-    const float minFloor = isHeavyRhino ? 3.80f : 4.50f;
+    const float maxCap = isHeavyRhino ? 7.20f : 9.20f;
+    const float minFloor = isHeavyRhino ? 4.00f : 4.80f;
     if (!st.initialized) {
-        st.perceivedMaxLatMs2 = isHeavyRhino ? 6.10f : 7.65f;
+        st.perceivedMaxLatMs2 = isHeavyRhino ? 6.40f : 8.20f;
         st.slipRisk = 0.0f;
         st.initialized = true;
     }
@@ -499,8 +506,9 @@ float ComputeSlipAwareSpeedLimitCmS(const TireGripAwareness& st, float roadCurva
     if (!onRoad) effLatMs2 *= 0.88f;
     if (effLatMs2 < 3.2f) effLatMs2 = 3.2f;
 
-    float steerKappa = (curSpeedCmS > 1400.0f && absSteer > 0.26f)
-                           ? ((absSteer - 0.22f) * 0.024f)
+    // V7: Only apply steer-derived curvature cap during genuine corners, never straight-highway lane changes
+    float steerKappa = (curSpeedCmS > 1400.0f && absSteer > 0.42f && roadCurvatureRadPerM > 0.002f)
+                           ? ((absSteer - 0.36f) * 0.020f)
                            : 0.0f;
     float kappa = (std::max)(roadCurvatureRadPerM, steerKappa);
     if (kappa < 0.0025f) return 1e6f;
@@ -1234,6 +1242,145 @@ TrafficAvoidanceOutput EvaluateKinematicTrafficAvoidance(
     return out;
 }
 
+bool UpdateStarterPulse(StarterPulseState& st, bool ignitionOn, bool isElectric,
+                        float rpm, float speedCmS, float dt,
+                        bool& outCallSetStarter, bool& outStarterOn) {
+    outCallSetStarter = false;
+    outStarterOn = false;
+    dt = ClampF(dt, 0.0f, 0.25f);
+    if (isElectric) {
+        if (st.starterEngaged) {
+            st.starterEngaged = false;
+            st.activeTimer = 0.0f;
+            outCallSetStarter = true;
+            outStarterOn = false;
+        }
+        return false;
+    }
+    if (st.cooldownTimer > 0.0f) {
+        st.cooldownTimer = (std::max)(0.0f, st.cooldownTimer - dt);
+    }
+    if (st.starterEngaged) {
+        st.activeTimer -= dt;
+        bool engineRunning = (ignitionOn && rpm >= 400.0f);
+        if (engineRunning || st.activeTimer <= 0.0f) {
+            st.starterEngaged = false;
+            st.activeTimer = 0.0f;
+            st.cooldownTimer = 6.0f;
+            outCallSetStarter = true;
+            outStarterOn = false;
+        }
+        return st.starterEngaged;
+    }
+    bool needsCrank = (!ignitionOn || (rpm < 150.0f && speedCmS < 100.0f));
+    if (needsCrank && st.cooldownTimer <= 0.0f) {
+        st.starterEngaged = true;
+        st.activeTimer = 0.75f;
+        outCallSetStarter = true;
+        outStarterOn = true;
+        return true;
+    }
+    return false;
+}
+
+bool ShouldSuppressSameDirectionUTurn(float dotToPlayer, float copFwdX, float copFwdY,
+                                      float playerFwdX, float playerFwdY, float playerFwdSpeedCmS) {
+    float headingDot = copFwdX * playerFwdX + copFwdY * playerFwdY;
+    return (dotToPlayer < -0.25f && headingDot > 0.35f && playerFwdSpeedCmS > 300.0f);
+}
+
+JTurnReverseOutput EvaluateJTurnReverse(JTurnReverseState& st, const JTurnReverseInput& in) {
+    JTurnReverseOutput out{};
+    float dt = ClampF(in.dt, 0.001f, 0.15f);
+    st.totalSec += dt;
+
+    const int32_t neutralG = (in.neutralGear >= 1) ? in.neutralGear : 1;
+    const int32_t reverseG = neutralG - 1;
+    const int32_t firstG   = neutralG + 1;
+    float steerSign = (in.reverseSteerSign >= 0.0f) ? 1.0f : -1.0f;
+
+    // Hard safety cap so reverse can never hang forever
+    float hardCapSec = in.isStuckEscape ? 4.5f : 4.8f;
+    if (st.totalSec >= hardCapSec) {
+        out.finished = true;
+        out.desiredGear = firstG;
+        return out;
+    }
+
+    // Stage 0: Brake to stop and engage Reverse gear (do NOT consume inGearSec!)
+    if (in.fwdSpeedCmS >= 220.0f) {
+        out.desiredGear = -1;
+        out.throttle = 0.0f;
+        out.brake = 0.85f;
+        out.steer = 0.0f;
+        return out;
+    }
+    if (in.gear != reverseG) {
+        out.desiredGear = reverseG;
+        out.throttle = 0.0f;
+        out.brake = (in.fwdSpeedCmS > 60.0f) ? 0.55f : 0.0f;
+        out.steer = 0.0f;
+        return out;
+    }
+
+    // Now actually in Reverse gear: advance in-gear timer
+    st.inGearSec += dt;
+    float revSpeed = (std::max)(0.0f, -in.fwdSpeedCmS);
+
+    if (in.isStuckEscape) {
+        // Clean stuck escape: full 2.2s actually moving in reverse
+        out.steer = steerSign * 0.85f;
+        if (revSpeed < 750.0f) {
+            out.throttle = 0.72f;
+            out.brake = 0.0f;
+        } else {
+            out.throttle = 0.0f;
+            out.brake = 0.20f;
+        }
+        if (st.inGearSec >= st.targetInGearSec) {
+            out.finished = true;
+            out.desiredGear = firstG;
+        }
+        return out;
+    }
+
+    // J-Turn Reverse U-Turn:
+    // Exit as soon as nose has whipped around toward player (dotToPlayer > 0.35)
+    if (st.inGearSec >= 0.45f && in.dotToPlayer > 0.35f) {
+        out.finished = true;
+        out.desiredGear = firstG;
+        out.brake = (revSpeed > 150.0f) ? 0.45f : 0.0f;
+        out.steer = -steerSign * 0.35f;
+        return out;
+    }
+
+    if (st.inGearSec < 0.85f || (revSpeed < 480.0f && st.inGearSec < 1.25f)) {
+        // Stage 1: Reverse launch (build reverse speed cleanly with light pre-angle)
+        out.steer = steerSign * 0.25f;
+        out.throttle = 0.88f;
+        out.brake = 0.0f;
+    } else {
+        // Stage 2: Full-lock J-turn whip (brief weight-transfer brake tap then power whip)
+        out.steer = steerSign * 1.0f;
+        if (st.inGearSec < 1.15f && revSpeed > 450.0f) {
+            out.throttle = 0.65f;
+            out.brake = 0.18f;
+        } else if (revSpeed < 1050.0f) {
+            out.throttle = 0.82f;
+            out.brake = 0.0f;
+        } else {
+            out.throttle = 0.25f;
+            out.brake = 0.15f;
+        }
+    }
+
+    if (st.inGearSec >= st.targetInGearSec) {
+        out.finished = true;
+        out.desiredGear = firstG;
+    }
+    return out;
+}
+
 float ComputeStanleyPurePursuitSteer(const SteerInput& in, SteerBreakdown* outBreakdown) {
     if (outBreakdown) {
         *outBreakdown = SteerBreakdown{};
@@ -1525,11 +1672,14 @@ LongiOutput ComputeLongitudinalControl(const LongiInput& in, SpeedLimiterBreakdo
             integTerm = *in.ioSpeedIntegral;
         }
         float rawThr = ff + speedErr * kp + integTerm;
-        float thr = ClampF(rawThr, 0.0f, 1.0f);
+        float baseThr = ClampF(rawThr, 0.0f, 1.0f);
+        float thr = baseThr;
 
         bool kammCapped = false;
-        if (in.fwdSpeedCmS > 600.0f && latRatio > 0.55f) {
-            float maxCornerThr = ClampF(kammLongBudget, 0.22f, 1.0f);
+        // V7: Gate Kamm throttle trim to genuine corners (never choke straights on suspension yaw noise)
+        if (in.fwdSpeedCmS > 600.0f && latRatio > 0.65f &&
+            (in.absSteer > 0.28f || in.roadCurvatureRadPerM > 0.005f)) {
+            float maxCornerThr = ClampF(kammLongBudget, 0.55f, 1.0f);
             if (thr > maxCornerThr) {
                 thr = maxCornerThr;
                 kammCapped = true;
@@ -1550,12 +1700,12 @@ LongiOutput ComputeLongitudinalControl(const LongiInput& in, SpeedLimiterBreakdo
 
         float absLat = std::fabs(in.latSpeedCmS);
         float betaDeg = std::atan2(absLat, (std::max)(in.fwdSpeedCmS, 250.0f)) * kRad2Deg;
-        if (betaDeg > 10.0f) {
-            float betaScale = ClampF(1.0f - (betaDeg - 10.0f) / 22.0f, 0.22f, 1.0f);
-            thr *= betaScale;
-        } else if (absLat > 340.0f) {
-            float slipScale = ClampF(1.0f - (absLat - 340.0f) / 700.0f, 0.35f, 1.0f);
-            thr *= slipScale;
+        if (betaDeg > 11.0f) {
+            float betaScale = ClampF(1.0f - (betaDeg - 11.0f) / 24.0f, 0.38f, 1.0f);
+            thr = (std::min)(thr, ClampF(baseThr * betaScale, 0.35f, 1.0f));
+        } else if (absLat > 380.0f) {
+            float slipScale = ClampF(1.0f - (absLat - 380.0f) / 750.0f, 0.45f, 1.0f);
+            thr = (std::min)(thr, ClampF(baseThr * slipScale, 0.40f, 1.0f));
         }
         if (in.absSteer > 0.65f && in.speedCmS < 900.0f) {
             thr = (std::min)(thr, 0.74f);
@@ -1692,6 +1842,11 @@ void PolicePursuitDriver::ResetSlotPath(uintptr_t vehicle) {
             u.lastCloseInAStarMs = 0;
             u.lastCloseInCopNode = -1;
             u.lastCloseInPlyNode = -1;
+            u.mode = PoliceDriveMode::PursuitRoad;
+            u.uturnState = HighSpeedUTurnState{};
+            u.jturnState = JTurnReverseState{};
+            u.uturnCooldown = 4.0f;
+            u.reverseIsStuckEscape = false;
             u.stuckTimer = 0.0f;
             u.reverseTimer = 0.0f;
             u.neutralPersistSec = 0.0f;
@@ -1860,20 +2015,22 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
         slot->diffLockChecked = true;
     }
 
-    if (slot->isHeavyRhino && !slot->paintedBlackOk && slot->blackPaintAttempts < 4 &&
+    if (slot->isHeavyRhino && !slot->paintedBlackOk && slot->blackPaintAttempts < 6 &&
         (nowMs - slot->lastPaintTryMs) >= 500) {
         slot->lastPaintTryMs = nowMs;
         ++slot->blackPaintAttempts;
-        slot->paintedBlackOk = bridge.PaintVehicleBlack(vehicle);
+        slot->paintedBlackOk = bridge.ApplyUndercoverLook(vehicle, slot->cap.isDuro);
     }
 
-    // 1. Keep engine ignition alive (also catch distant-sleep engines where ignitionOn=true but RPM<200)
-    if (!tel.ignitionOn || (!slot->cap.isZydro && tel.rpm < 200.0f && tel.pose.speedCmS < 150.0f)) {
-        slot->starterTimer = 1.0f;
-    }
-    if (slot->starterTimer > 0.0f) {
-        slot->starterTimer = (std::max)(0.0f, slot->starterTimer - dt);
-        bridge.SetEngineStarter(vehicle, slot->starterTimer > 0.0f);
+    // 1. V7 Edge-triggered starter pulse with 6s cooldown (eliminates continuous starter sound loop)
+    {
+        bool callStarter = false;
+        bool starterOn = false;
+        UpdateStarterPulse(slot->starterState, tel.ignitionOn, slot->cap.isZydro,
+                           tel.rpm, tel.pose.speedCmS, dt, callStarter, starterOn);
+        if (callStarter) {
+            bridge.SetEngineStarter(vehicle, starterOn);
+        }
     }
 
     // 2. Player pose & P6 cached frame -> report to PursuitDirector
@@ -2194,7 +2351,7 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
     if (slot->hasPrevYaw) {
         float dYawRad = WrapAngleDeg(tel.pose.yawDeg - slot->prevYawDeg) * kDeg2Rad;
         float instRate = ClampF(dYawRad / controlDt, -4.5f, 4.5f);
-        slot->yawRateRadS = 0.65f * slot->yawRateRadS + 0.35f * instRate;
+        slot->yawRateRadS = 0.78f * slot->yawRateRadS + 0.22f * ClampF(instRate, -3.0f, 3.0f);
     }
     slot->prevYawDeg = tel.pose.yawDeg;
     slot->hasPrevYaw = true;
@@ -2345,19 +2502,17 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
     }
 
     // 7. U-turn & stuck / slope-stall transitions (using tpDt!)
+    bool sameDirLeadChase = hasPlayer &&
+                            ShouldSuppressSameDirectionUTurn(dotToPlayer,
+                                                             tel.pose.fwdX, tel.pose.fwdY,
+                                                             playerPose.fwdX, playerPose.fwdY,
+                                                             playerPose.fwdSpeedCmS);
     bool allowUTurnTrigger = (swStage != SwarmStage::BrakeSlam && swStage != SwarmStage::FullStopHold &&
-                              bxSlot == BoxSlot::None);
+                              bxSlot == BoxSlot::None && !sameDirLeadChase);
     bool pendingUTurnBrake = false;
 
     if (slot->mode == PoliceDriveMode::UTurnReverse) {
-        slot->reverseTimer -= tpDt;
-        if (slot->reverseTimer <= 0.0f || (!slot->reverseIsStuckEscape && dotToPlayer > 0.25f && slot->slopeStallSec <= 0.0f)) {
-            slot->mode = PoliceDriveMode::PursuitRoad;
-            slot->stuckTimer = 0.0f;
-            slot->reverseTimer = 0.0f;
-            slot->reverseIsStuckEscape = false;
-            slot->uturnCooldown = 2.5f;
-        }
+        // Handled by EvaluateJTurnReverse below (timer only counts once in Reverse gear!)
     } else if (slot->mode == PoliceDriveMode::UTurnHandbrake) {
         // Handled by EvaluateHighSpeedUTurn below
     } else {
@@ -2391,7 +2546,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
 
         if (slot->slopeStallSec >= 1.2f) {
             slot->mode = PoliceDriveMode::UTurnReverse;
-            slot->reverseTimer = 1.0f;
+            slot->reverseTimer = 2.0f;
+            slot->jturnState = JTurnReverseState{ 0.0f, 0.0f, 2.0f };
             slot->reverseIsStuckEscape = true;
             slot->slopeStallSec = 0.0f;
             slot->reverseSteerSign = (slot->whiskers.distCm[2] >= slot->whiskers.distCm[1]) ? -1.0f : +1.0f;
@@ -2410,7 +2566,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
             float stuckLimit = (blockedFront || lateralWedged) ? 1.35f : 2.0f;
             if (slot->uturnCooldown <= 0.0f && slot->stuckTimer > stuckLimit && !holdingStationaryBox) {
                 slot->mode = PoliceDriveMode::UTurnReverse;
-                slot->reverseTimer = 1.35f;
+                slot->reverseTimer = 2.2f;
+                slot->jturnState = JTurnReverseState{ 0.0f, 0.0f, 2.2f };
                 slot->reverseIsStuckEscape = true;
                 if (hasPlayer) {
                     float localR = (playerPose.pos.x - tel.pose.pos.x) * tel.pose.rightX +
@@ -2449,7 +2606,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
                 }
             } else if (uAct == UTurnTriggerAction::LowSpeedReverse) {
                 slot->mode = PoliceDriveMode::UTurnReverse;
-                slot->reverseTimer = 1.55f;
+                slot->reverseTimer = 2.8f;
+                slot->jturnState = JTurnReverseState{ 0.0f, 0.0f, 2.8f };
                 slot->reverseIsStuckEscape = false;
                 float localR = (playerPose.pos.x - tel.pose.pos.x) * tel.pose.rightX +
                                (playerPose.pos.y - tel.pose.pos.y) * tel.pose.rightY;
@@ -2545,7 +2703,9 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
 
         if (uOut.fallbackToReverse) {
             slot->mode = PoliceDriveMode::UTurnReverse;
-            slot->reverseTimer = 1.40f;
+            slot->reverseTimer = 2.8f;
+            slot->jturnState = JTurnReverseState{ 0.0f, 0.0f, 2.8f };
+            slot->reverseIsStuckEscape = false;
             slot->reverseSteerSign = -slot->uturnState.turnSign;
             slot->uturnState = HighSpeedUTurnState{};
         } else if (uOut.finished) {
@@ -2632,6 +2792,49 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
         }
     }
 
+    // ---- V7 3-Stage J-Turn Reverse U-Turn & Stuck Escape Execution ----
+    if (slot->mode == PoliceDriveMode::UTurnReverse) {
+        JTurnReverseInput jIn{};
+        jIn.isStuckEscape = slot->reverseIsStuckEscape;
+        jIn.gear = tel.gear;
+        jIn.neutralGear = tel.neutralGear;
+        jIn.fwdSpeedCmS = tel.pose.fwdSpeedCmS;
+        jIn.dotToPlayer = dotToPlayer;
+        jIn.reverseSteerSign = slot->reverseSteerSign;
+        jIn.dt = controlDt;
+        JTurnReverseOutput jOut = EvaluateJTurnReverse(slot->jturnState, jIn);
+        slot->prevSteer = jOut.steer;
+        if (jOut.desiredGear >= 0 && jOut.desiredGear != tel.gear && (nowMs - slot->lastGearCmdMs) >= 260) {
+            bridge.SetTransmissionGear(vehicle, jOut.desiredGear, true);
+            slot->lastGearCmdMs = nowMs;
+            slot->lastCommandedGear = jOut.desiredGear;
+            slot->gearHoldTimer = 0.55f;
+        }
+        bridge.WriteVehicleInputs(vehicle, jOut.throttle, jOut.brake, jOut.steer, 0.0f, 0.0f);
+        slot->holdThrottle = jOut.throttle;
+        slot->holdBrake = jOut.brake;
+        slot->holdSteer = jOut.steer;
+        slot->holdHandBrake = 0.0f;
+        slot->holdClutch = 0.0f;
+        if (jOut.finished) {
+            slot->mode = PoliceDriveMode::PursuitRoad;
+            slot->stuckTimer = 0.0f;
+            slot->reverseTimer = 0.0f;
+            slot->reverseIsStuckEscape = false;
+            slot->jturnState = JTurnReverseState{};
+            slot->uturnCooldown = 3.0f;
+        }
+        if ((nowMs - slot->lastTraceMs) >= 250) {
+            slot->lastTraceMs = nowMs;
+            TraceLogger::Get().Logf("UNIT[%s] %s/%s Dist=%.0fm Spd=%.0f/%.0fkph G=%d T=%.2f B=%.2f S=%+.2f JRev=%.2f/%.2fs Dot=%.2f",
+                                    slot->vehClassName, PackRoleName(role), PoliceDriveModeName(slot->mode),
+                                    distToPlayerCm * 0.01f, velKph, 36.0f, (int)(tel.gear - tel.neutralGear),
+                                    jOut.throttle, jOut.brake, jOut.steer,
+                                    slot->jturnState.inGearSec, slot->jturnState.totalSec, dotToPlayer);
+        }
+        return true;
+    }
+
     // ---- Standard / Tactical Steering & Longitudinal Control ----
     auto& learner = SuspectLearner::Get();
     Vec3 aimPoint = tel.pose.pos;
@@ -2652,8 +2855,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
     bool allowAlliedOvertake = (tel.onRoad && !reversing && swSlot == SwarmSlot::None &&
                                bxSlot == BoxSlot::None && distToPlayerCm > 2000.0f);
 
-    float heatMaxSpd = (3800.0f + dirSnap.heat * 380.0f) * ClampF((float)cfg.aggressionScale, 0.7f, 1.35f);
-    if (heatMaxSpd > 5800.0f) heatMaxSpd = 5800.0f;
+    float heatMaxSpd = (4300.0f + dirSnap.heat * 440.0f) * ClampF((float)cfg.aggressionScale, 0.7f, 1.35f);
+    if (heatMaxSpd > 6500.0f) heatMaxSpd = 6500.0f;
     float capMaxSpd = (std::min)(heatMaxSpd, slot->cap.maxPursuitSpeedCmS);
     float gripMult = ComputeEffectiveGripMultiplier(slot->cap, tel.onRoad, cfg.pavedGripBoostPct);
     float trafficMaxSpdCmS = (trafficAvoid.threatFound && trafficAvoid.mustBrake) ? trafficAvoid.maxSafeSpeedCmS : 1e6f;
@@ -2706,8 +2909,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
             }
             slot->lastReplanMs = nowMs;
         }
-        if (slot->path.valid && (slot->path.count - slot->path.cursor) < 4) {
-            graph.ExtendPathAhead(slot->path, 4, 18000.0f, true, pavedOnly);
+        if (slot->path.valid && (slot->path.count - slot->path.cursor) < 6) {
+            graph.ExtendPathAhead(slot->path, 6, 22000.0f, true, pavedOnly);
         }
 
         if (slot->path.valid && slot->path.count >= 2) {
@@ -2725,8 +2928,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
                 }
             }
 
-            if ((slot->path.count - slot->path.cursor) < 4) {
-                graph.ExtendPathAhead(slot->path, 4, 18000.0f, true, pavedOnly);
+            if ((slot->path.count - slot->path.cursor) < 6) {
+                graph.ExtendPathAhead(slot->path, 6, 22000.0f, true, pavedOnly);
             }
 
             // V4: Invalidate exhausted 1-node stub if we already passed/reached the final node
@@ -2809,7 +3012,7 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
                     float aBrkCap = ComputeLookaheadBrakeTargetSpeed(aheadPts, aCnt, tel.pose.pos, aLat, aBrk);
                     brakeCapCmS = (std::min)(brakeCapCmS, aBrkCap);
                 } else {
-                    brakeCapCmS = (std::min)(brakeCapCmS, 1530.0f);
+                    brakeCapCmS = (std::min)(brakeCapCmS, tel.onRoad ? 2800.0f : 1800.0f);
                 }
             }
             float slipSafeSpd = ComputeSlipAwareSpeedLimitCmS(slot->gripAware, upcomingCurvature,
@@ -2834,10 +3037,10 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
                 aimPoint = Vec3{ an.x, an.y, an.z };
                 roadTanX = an.dx; roadTanY = an.dy;
                 hasRoadTan = true;
-                targetSpeedCmS = 2400.0f;
+                targetSpeedCmS = (std::min)(maxPursuitSpdCmS, 3600.0f);
             } else {
                 aimPoint = goalWorldPos;
-                targetSpeedCmS = 1530.0f; // 55 kph blind-horizon cap
+                targetSpeedCmS = tel.onRoad ? (std::min)(maxPursuitSpdCmS, 2600.0f) : 1800.0f;
             }
         }
     };
@@ -2872,7 +3075,8 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
             slot->offroadNav.prevChosenAngleDeg, slot->offroadNav.hasPrevAngle, offMaxSpd);
         if (vfh.needReverseEscape && slot->uturnCooldown <= 0.0f) {
             slot->mode = PoliceDriveMode::UTurnReverse;
-            slot->reverseTimer = 1.45f;
+            slot->reverseTimer = 2.2f;
+            slot->jturnState = JTurnReverseState{ 0.0f, 0.0f, 2.2f };
             slot->reverseSteerSign = vfh.reverseSteerSign;
             reversing = true;
             aimPoint = Vec3{
@@ -3139,6 +3343,28 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
 
         if (usedOffroadVFH || handledOncoming) {
             // Already handled cleanly
+        } else if (sameDirLeadChase && !slot->cap.isHeavyRhino && tel.onRoad) {
+            // V7: Spawned/relocated ahead moving same direction -> cruise forward until player passes or reverses
+            slot->mode = PoliceDriveMode::PursuitRoad;
+            Vec3 cruiseGoal{
+                tel.pose.pos.x + tel.pose.fwdX * 14000.0f,
+                tel.pose.pos.y + tel.pose.fwdY * 14000.0f,
+                tel.pose.pos.z
+            };
+            if (graph.IsLoaded()) {
+                int32_t copN = graph.FindNearestAlignedNode(tel.pose.pos, tel.pose.fwdX, tel.pose.fwdY,
+                                                            6000.0f, 1500.0f, !offroadAllowed);
+                if (copN >= 0) {
+                    int32_t fwdN = graph.PredictAheadNode(copN, tel.pose.fwdX, tel.pose.fwdY,
+                                                          16000.0f, true, !offroadAllowed);
+                    if (fwdN >= 0) {
+                        const auto& fn = graph.Node(fwdN);
+                        cruiseGoal = Vec3{ fn.x, fn.y, fn.z };
+                    }
+                }
+            }
+            float cruiseSpd = ClampF(playerPose.fwdSpeedCmS * 0.72f, 1100.0f, capMaxSpd * 0.78f);
+            followRoadPathTo(cruiseGoal, cruiseSpd, false);
         } else if (!dirSnap.hasLOS && dirSnap.hasLastSeen) {
             slot->mode = PoliceDriveMode::PursuitRoad;
             Vec3 searchGoal = dirSnap.lastSeenPos;
@@ -3708,26 +3934,27 @@ bool PolicePursuitDriver::TickUnitImpl(uintptr_t /*drivingAI*/, uintptr_t vehicl
         }
     }
 
-    // 14b. R3 Curvature-Gated Catch-Up Rubberbanding (capped <= 340 cm/s^2, straight/mild-sweep + full throttle, suppressed during CBF)
+    // 14b. V7 Curvature-Gated Catch-Up Rubberbanding (capped <= 580 cm/s^2, tapered inside 25 m, suppressed during CBF)
     float dbgRubberbandAccel = 0.0f;
     slot->holdRubberband = Vec3{ 0.0f, 0.0f, 0.0f };
-    if (cfg.rubberbanding && tel.onRoad && !reversing && !cbfOut.active &&
-        upcomingCurvature <= 0.006f && std::fabs(steer) <= 0.24f &&
-        std::fabs(tel.pose.latSpeedCmS) < 180.0f &&
-        lOut.throttle > 0.70f && lOut.brake <= 0.01f &&
-        tel.pose.fwdSpeedCmS > 400.0f && tel.pose.speedCmS < capMaxSpd) {
+    if (cfg.rubberbanding && tel.onRoad && !reversing && !cbfOut.active && !sameDirLeadChase &&
+        upcomingCurvature <= 0.012f && std::fabs(steer) <= 0.36f &&
+        std::fabs(tel.pose.latSpeedCmS) < 240.0f &&
+        lOut.throttle > 0.65f && lOut.brake <= 0.01f &&
+        tel.pose.fwdSpeedCmS > 350.0f && tel.pose.speedCmS < capMaxSpd) {
         float boostCmS2 = 0.0f;
-        if (distToPlayerCm > 3500.0f) {
-            float distFactor = ClampF((distToPlayerCm - 3500.0f) / 12000.0f, 0.25f, 1.0f);
-            boostCmS2 += (160.0f + dirSnap.heat * 32.0f) * distFactor;
+        float closeTaper = ClampF((distToPlayerCm - 1200.0f) / 1300.0f, 0.0f, 1.0f);
+        if (distToPlayerCm > 2500.0f) {
+            float distFactor = ClampF((distToPlayerCm - 2500.0f) / 10000.0f, 0.30f, 1.0f);
+            boostCmS2 += (240.0f + dirSnap.heat * 45.0f) * distFactor;
         }
-        if (hasPlayer && playerPose.speedCmS > tel.pose.speedCmS + 200.0f) {
-            boostCmS2 += ClampF((playerPose.speedCmS - tel.pose.speedCmS) * 0.12f, 0.0f, 120.0f);
+        if (hasPlayer && playerPose.speedCmS > tel.pose.speedCmS + 150.0f) {
+            boostCmS2 += ClampF((playerPose.speedCmS - tel.pose.speedCmS) * 0.22f, 0.0f, 220.0f) * closeTaper;
         }
-        if (dirSnap.heat >= 4) {
-            boostCmS2 += (dirSnap.heat == 5) ? 90.0f : 55.0f;
+        if (dirSnap.heat >= 4 && distToPlayerCm > 2000.0f) {
+            boostCmS2 += (dirSnap.heat == 5) ? 130.0f : 80.0f;
         }
-        boostCmS2 = ClampF(boostCmS2, 0.0f, 340.0f);
+        boostCmS2 = ClampF(boostCmS2, 0.0f, 580.0f);
         if (boostCmS2 > 10.0f) {
             dbgRubberbandAccel = boostCmS2;
             slot->holdRubberband = Vec3{ tel.pose.fwdX * boostCmS2, tel.pose.fwdY * boostCmS2, 0.0f };

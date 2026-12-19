@@ -657,6 +657,49 @@ RhinoPruneReason EvaluateRhinoPrune(float distToPlayerCm, uint64_t untickedMs) {
     return RhinoPruneReason::None;
 }
 
+bool UpdateRhinoMissedPassTimer(bool& engagedClose, float& missedPassSec,
+                                float distToPlayerCm, float dotPlayerFwdToRhino, float dt) {
+    dt = ClampDir(dt, 0.0f, 0.25f);
+    if (distToPlayerCm < 12000.0f) {
+        engagedClose = true;
+    }
+    if (!engagedClose) return false;
+    if (dotPlayerFwdToRhino < -0.35f && distToPlayerCm > 2500.0f) {
+        if (distToPlayerCm > 22000.0f) {
+            return true;
+        }
+        missedPassSec += dt;
+        if (missedPassSec >= 12.0f) {
+            return true;
+        }
+    } else if (distToPlayerCm <= 2500.0f || dotPlayerFwdToRhino > 0.10f) {
+        missedPassSec = (std::max)(0.0f, missedPassSec - dt * 2.0f);
+    }
+    return false;
+}
+
+PoliceSpawnKind SelectSmallPursuerKind(int heat, uint32_t rotationIdx) {
+    if (heat <= 1) {
+        static constexpr PoliceSpawnKind kH1[3] = {
+            PoliceSpawnKind::PoliceSedan, PoliceSpawnKind::PoliceSedan, PoliceSpawnKind::NukeGT
+        };
+        return kH1[rotationIdx % 3];
+    }
+    if (heat == 2) {
+        static constexpr PoliceSpawnKind kH2[3] = {
+            PoliceSpawnKind::PoliceSedan, PoliceSpawnKind::NukeGT, PoliceSpawnKind::PoliceInterceptor
+        };
+        return kH2[rotationIdx % 3];
+    }
+    static constexpr PoliceSpawnKind kHigh[4] = {
+        PoliceSpawnKind::NukeGT,
+        PoliceSpawnKind::ZydroPolice,
+        PoliceSpawnKind::PoliceSedan,
+        PoliceSpawnKind::PoliceInterceptor
+    };
+    return kHigh[rotationIdx % 4];
+}
+
 bool SubsystemFaultGovernor::RecordFault(ModSubsystem s) {
     size_t idx = (size_t)s;
     if (idx >= (size_t)ModSubsystem::Count) return false;
@@ -1063,6 +1106,32 @@ bool PursuitDirector::IsTrackedRhino(uintptr_t vehicle) const {
         if (r.actor == vehicle) return true;
     }
     return false;
+}
+
+bool PursuitDirector::IsTrackedSmallPursuer(uintptr_t vehicle) const {
+    if (!vehicle) return false;
+    for (uintptr_t a : m_spawnedPursuers) {
+        if (a == vehicle) return true;
+    }
+    return false;
+}
+
+void PursuitDirector::RemoveTrackedSmallPursuer(uintptr_t vehicle) {
+    if (!vehicle) return;
+    for (auto& a : m_spawnedPursuers) {
+        if (a == vehicle) a = 0;
+    }
+}
+
+void PursuitDirector::RegisterSpawnedSmallPursuer(uintptr_t vehicle) {
+    if (!vehicle) return;
+    for (auto& a : m_spawnedPursuers) {
+        if (a == vehicle) return;
+    }
+    for (auto& a : m_spawnedPursuers) {
+        if (a == 0) { a = vehicle; return; }
+    }
+    m_spawnedPursuers[0] = vehicle;
 }
 
 PackRole PursuitDirector::GetAssignedRole(uintptr_t vehicle) const {
@@ -1528,6 +1597,79 @@ bool PursuitDirector::TrySpawnRhinoAhead(float aheadDistCm, bool forceDuro) {
     return false;
 }
 
+bool PursuitDirector::TrySpawnSmallPursuerAhead(float aheadDistCm) {
+    auto& bridge = UEBridge::Get();
+    auto& g = RoadGraph::Get();
+    auto wp = bridge.GetWorldPointers();
+    if (!wp.world || !wp.playerPawn || !g.IsLoaded()) return false;
+
+    ActorPose pPose{};
+    if (!bridge.ReadActorPose(wp.playerPawn, pPose)) return false;
+
+    int32_t pNode = g.FindNearestAlignedNode(pPose.pos, pPose.fwdX, pPose.fwdY, 10000.0f, 1000.0f);
+    if (pNode < 0) pNode = g.FindNearestNode(pPose.pos, 12000.0f);
+    if (pNode < 0) return false;
+
+    uint64_t nowMs = GetTickCount64();
+    Vec3 occ[kMaxUnits]{};
+    int occCnt = CollectOtherUnitPositions(0, occ, (int)kMaxUnits);
+    TeleportReservation recent[kMaxTeleportSpots]{};
+    int recCnt = CopyRecentTeleportSpots(recent, (int)kMaxTeleportSpots);
+
+    PoliceSpawnKind kind = SelectSmallPursuerKind(m_heat, m_smallPursuerRot);
+    if (!bridge.ResolvePoliceVehicleClass(kind)) {
+        kind = PoliceSpawnKind::PoliceSedan;
+        if (!bridge.ResolvePoliceVehicleClass(kind)) return false;
+    }
+
+    const float distOffsets[3] = { aheadDistCm, aheadDistCm + 4000.0f, (std::max)(22000.0f, aheadDistCm - 3000.0f) };
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        int32_t spawnNode = g.PredictAheadNode(pNode, pPose.fwdX, pPose.fwdY, distOffsets[attempt]);
+        if (spawnNode < 0 || spawnNode == pNode) continue;
+
+        const auto& rawSn = g.Node(spawnNode);
+        int32_t safeNode = g.PickSafeRoadTeleportNode(Vec3{ rawSn.x, rawSn.y, rawSn.z }, pPose.pos, true,
+                                                      occ, occCnt, recent, recCnt, nowMs, 8000.0f, 2200.0f);
+        if (safeNode >= 0) spawnNode = safeNode;
+
+        const auto& sn = g.Node(spawnNode);
+        bool clear8m = true;
+        {
+            float pdx = sn.x - pPose.pos.x, pdy = sn.y - pPose.pos.y;
+            if (pdx * pdx + pdy * pdy < 1200.0f * 1200.0f) clear8m = false;
+            for (int oi = 0; oi < occCnt && clear8m; ++oi) {
+                float odx = sn.x - occ[oi].x, ody = sn.y - occ[oi].y;
+                if (odx * odx + ody * ody < 1000.0f * 1000.0f) clear8m = false;
+            }
+        }
+        if (!clear8m) continue;
+
+        // Align WITH player travel direction and inject rolling velocity so unit cruises ahead naturally
+        float tanLen = std::hypot(sn.dx, sn.dy);
+        float tx = (tanLen > 1e-4f) ? (sn.dx / tanLen) : pPose.fwdX;
+        float ty = (tanLen > 1e-4f) ? (sn.dy / tanLen) : pPose.fwdY;
+        if (tx * pPose.fwdX + ty * pPose.fwdY < 0.0f) { tx = -tx; ty = -ty; }
+        float yawDeg = std::atan2(ty, tx) * (180.0f / 3.14159265358979323846f);
+        float rollSpdCmS = ClampDir(pPose.speedCmS * 0.78f, 900.0f, 3600.0f);
+        Vec3 initVel{ tx * rollSpdCmS, ty * rollSpdCmS, 0.0f };
+        float groundZ = sn.z;
+        uintptr_t spawned = bridge.SpawnGroundSnappedPoliceVehicleKind(
+            kind, Vec3{ sn.x, sn.y, sn.z }, yawDeg, groundZ, initVel);
+        if (spawned) {
+            ReserveTeleportSpot(Vec3{ sn.x, sn.y, groundZ }, nowMs);
+            RegisterSpawnedSmallPursuer(spawned);
+            ++m_smallPursuerRot;
+            m_smallPursuerCooldownSec = 14.0f;
+            TraceLogger::Get().Logf("PURSUER_SPAWNED type=%s actor=%p heat=%d dist=%.0fm spd=%.0fkph",
+                                    PoliceSpawnKindName(kind), (void*)spawned, m_heat,
+                                    distOffsets[attempt] * 0.01f, rollSpdCmS * 0.036f);
+            return true;
+        }
+    }
+    m_smallPursuerCooldownSec = 5.0f;
+    return false;
+}
+
 void PursuitDirector::InvokeTickFrameSEH(PursuitDirector* self, float dt, bool* outFaulted) {
     __try {
         self->TickFrameImpl(dt);
@@ -1606,6 +1748,8 @@ void PursuitDirector::TickFrameImpl(float dt) {
             m_rhinoSpawnCooldown = 0.0f;
             m_muhanCooldownSec = 0.0f;
             m_duroCooldownSec = 0.0f;
+            m_smallPursuerCooldownSec = 0.0f;
+            m_spawnedPursuers.fill(0);
             m_muhanLastSpawnMs = 0;
             m_duroLastSpawnMs = 0;
             m_lastRhinoSpawnMs = 0;
@@ -1653,6 +1797,7 @@ void PursuitDirector::TickFrameImpl(float dt) {
     if (m_rhinoSpawnCooldown > 0.0f) m_rhinoSpawnCooldown = (std::max)(0.0f, m_rhinoSpawnCooldown - dt);
     if (m_muhanCooldownSec > 0.0f) m_muhanCooldownSec = (std::max)(0.0f, m_muhanCooldownSec - dt);
     if (m_duroCooldownSec > 0.0f) m_duroCooldownSec = (std::max)(0.0f, m_duroCooldownSec - dt);
+    if (m_smallPursuerCooldownSec > 0.0f) m_smallPursuerCooldownSec = (std::max)(0.0f, m_smallPursuerCooldownSec - dt);
     if (m_gcState.frontRespawnCooldownSec > 0.0f) {
         m_gcState.frontRespawnCooldownSec = (std::max)(0.0f, m_gcState.frontRespawnCooldownSec - dt);
     }
@@ -1819,17 +1964,27 @@ void PursuitDirector::TickFrameImpl(float dt) {
             }
 
             float distCm = 0.0f;
+            float dotPlayerFwdToRhino = 0.0f;
             ActorPose rPose{};
             if (hasPlayerPose && bridge.ReadActorPose(r.actor, rPose)) {
                 float rdx = rPose.pos.x - pPose.pos.x;
                 float rdy = rPose.pos.y - pPose.pos.y;
                 distCm = std::sqrt(rdx * rdx + rdy * rdy);
+                if (distCm > 1.0f) {
+                    dotPlayerFwdToRhino = (rdx * pPose.fwdX + rdy * pPose.fwdY) / distCm;
+                }
             }
             uint64_t untickedMs = (nowMs >= r.lastTickedMs) ? (nowMs - r.lastTickedMs) : 0ULL;
             RhinoPruneReason pruneReason = EvaluateRhinoPrune(distCm, untickedMs);
+            if (pruneReason == RhinoPruneReason::None && hasPlayerPose &&
+                UpdateRhinoMissedPassTimer(r.engagedClose, r.missedPassSec, distCm, dotPlayerFwdToRhino, dt)) {
+                pruneReason = RhinoPruneReason::MissedPass;
+            }
             if (pruneReason != RhinoPruneReason::None) {
                 uintptr_t deadRhino = r.actor;
-                const char* rDetail = (pruneReason == RhinoPruneReason::Distance450m) ? "DIST_450M" : "UNTICKED_15S";
+                const char* rDetail = (pruneReason == RhinoPruneReason::Distance450m)
+                                          ? "DIST_450M"
+                                          : ((pruneReason == RhinoPruneReason::MissedPass) ? "MISSED_PASS" : "UNTICKED_15S");
                 TraceLogger::Get().Logf("GC_DESPAWN actor=%p reason=RHINO_PRUNE detail=%s type=%s dist=%.0fm untickedMs=%llu",
                                         (void*)deadRhino, rDetail, r.isDuro ? "DURO" : "MUHAN",
                                         distCm * 0.01f, (unsigned long long)untickedMs);
@@ -2020,9 +2175,10 @@ void PursuitDirector::TickFrameImpl(float dt) {
 
             if (gcAct == DistanceGCAction::DespawnOverBudget || gcAct == DistanceGCAction::DespawnCooldown) {
                 uintptr_t deadVeh = u.vehicle;
-                bool isModRhino = IsTrackedRhino(deadVeh);
+                bool isModSpawned = IsTrackedRhino(deadVeh) || IsTrackedSmallPursuer(deadVeh);
                 RemoveActiveRhino(deadVeh);
-                if (ShouldDestroyOnDistanceGC(isModRhino)) {
+                RemoveTrackedSmallPursuer(deadVeh);
+                if (ShouldDestroyOnDistanceGC(isModSpawned)) {
                     u = UnitRecord{};
                     bridge.DestroySpawnedPoliceActor(deadVeh);
                     PolicePursuitDriver::Get().ReleaseUnitSlot(deadVeh);
@@ -2052,7 +2208,8 @@ void PursuitDirector::TickFrameImpl(float dt) {
             } else if (gcAct == DistanceGCAction::RelocateAhead && g.IsLoaded()) {
                 int32_t pNode = g.FindNearestAlignedNode(pPose.pos, pPose.fwdX, pPose.fwdY, 10000.0f, 1000.0f);
                 if (pNode < 0) pNode = g.FindNearestNode(pPose.pos, 12000.0f);
-                int32_t aheadNode = (pNode >= 0) ? g.PredictAheadNode(pNode, pPose.fwdX, pPose.fwdY, 15000.0f) : -1;
+                float relocateAheadCm = ClampDir(26000.0f + pPose.speedCmS * 2.5f, 26000.0f, 35000.0f);
+                int32_t aheadNode = (pNode >= 0) ? g.PredictAheadNode(pNode, pPose.fwdX, pPose.fwdY, relocateAheadCm) : -1;
                 if (aheadNode >= 0) {
                     Vec3 occ[kMaxUnits]{};
                     int occCnt = CollectOtherUnitPositions(u.vehicle, occ, (int)kMaxUnits);
@@ -2085,9 +2242,13 @@ void PursuitDirector::TickFrameImpl(float dt) {
                     if (bridge.TeleportVehicleToRoad(u.vehicle, dest, yawDeg, initVel)) {
                         PolicePursuitDriver::Get().ResetSlotPath(u.vehicle);
                         bridge.WakeDistantVehicle(u.vehicle);
+                        VehicleTelemetry relTel{};
+                        if (bridge.ReadVehicleTelemetry(u.vehicle, u.ctrl, relTel) && relTel.gear <= relTel.neutralGear) {
+                            bridge.SetTransmissionGear(u.vehicle, relTel.neutralGear + 2, true);
+                        }
                         bridge.EnforcePoliceDamageImmunity(u.vehicle, true);
                         u.pos = dest;
-                        u.distCm = 15000.0f;
+                        u.distCm = relocateAheadCm;
                         u.farGt250Sec = 0.0f;
                         TraceLogger::Get().Logf("GC_FRONT_RELOCATE actor=%p count=%d/7 cd=%.0fs",
                                                 (void*)u.vehicle, m_gcState.frontRespawnCount,
@@ -2228,12 +2389,34 @@ void PursuitDirector::TickFrameImpl(float dt) {
             return;
         }
 
+        // V7: Actively maintain fast small-vehicle pursuers (Police_C, NukePolice_C, Zydro_Police_C, PoliceInterceptor1_C)
+        if (m_heat >= 1 && m_hasLOS && m_smallPursuerCooldownSec <= 0.0f) {
+            int activeSmall = 0;
+            for (const auto& u : m_units) {
+                if (u.vehicle && !u.releasedToVanilla && !u.isRhino && (nowMs - u.lastSeenMs) <= 2500ULL) {
+                    ++activeSmall;
+                }
+            }
+            int desiredSmall = (std::min)(EffectivePackCap() - ActiveRhinoCount(), m_heat + 1);
+            if (desiredSmall < 2) desiredSmall = 2;
+            int trackedSpawned = 0;
+            for (auto& a : m_spawnedPursuers) {
+                if (!a) continue;
+                if (!mt::classOf(a) || bridge.IsActorBeingDestroyed(a)) { a = 0; continue; }
+                ++trackedSpawned;
+            }
+            if (activeSmall < desiredSmall && trackedSpawned < (int)kMaxSpawnedPursuers - 2) {
+                float aheadCm = ClampDir(26000.0f + pPose.speedCmS * 2.2f, 26000.0f, 34000.0f);
+                TrySpawnSmallPursuerAhead(aheadCm);
+            }
+        }
+
         if (m_heat >= 4 && m_hasLOS) {
             if (!HasActiveRhinoType(false) && m_muhanCooldownSec <= 0.0f) {
-                TrySpawnRhinoAhead(21000.0f, false);
+                TrySpawnRhinoAhead(29000.0f, false);
             }
             if (m_heat >= 5 && !HasActiveRhinoType(true) && m_duroCooldownSec <= 0.0f) {
-                TrySpawnRhinoAhead(19000.0f, true);
+                TrySpawnRhinoAhead(27000.0f, true);
             }
         }
 

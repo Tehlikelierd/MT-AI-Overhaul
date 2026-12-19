@@ -471,6 +471,44 @@ struct HighSpeedUTurnOutput {
 
 HighSpeedUTurnOutput EvaluateHighSpeedUTurn(HighSpeedUTurnState& st, const HighSpeedUTurnInput& in);
 
+// V7 Pure testable Engine Starter pulse + cooldown state machine
+struct StarterPulseState {
+    float activeTimer = 0.0f;
+    float cooldownTimer = 0.0f;
+    bool starterEngaged = false;
+};
+bool UpdateStarterPulse(StarterPulseState& st, bool ignitionOn, bool isElectric,
+                        float rpm, float speedCmS, float dt,
+                        bool& outCallSetStarter, bool& outStarterOn);
+
+// V7 Pure testable Same-Direction Lead-Chase U-Turn suppression guard
+bool ShouldSuppressSameDirectionUTurn(float dotToPlayer, float copFwdX, float copFwdY,
+                                      float playerFwdX, float playerFwdY, float playerFwdSpeedCmS);
+
+// V7 Pure testable 3-Stage J-Turn Reverse U-Turn & Stuck Escape state machine
+struct JTurnReverseState {
+    float inGearSec = 0.0f;
+    float totalSec = 0.0f;
+    float targetInGearSec = 2.8f;
+};
+struct JTurnReverseInput {
+    bool isStuckEscape = false;
+    int32_t gear = 2;
+    int32_t neutralGear = 1;
+    float fwdSpeedCmS = 0.0f;
+    float dotToPlayer = -1.0f;
+    float reverseSteerSign = 1.0f;
+    float dt = 0.0167f;
+};
+struct JTurnReverseOutput {
+    float throttle = 0.0f;
+    float brake = 0.0f;
+    float steer = 0.0f;
+    int32_t desiredGear = -1;
+    bool finished = false;
+};
+JTurnReverseOutput EvaluateJTurnReverse(JTurnReverseState& st, const JTurnReverseInput& in);
+
 struct NearestPoliceSummary {
     bool valid = false;
     PackRole role = PackRole::Patrol;
@@ -580,7 +618,8 @@ private:
         float swarmBrakeRampSec = 0.0f;
         float reverseSteerSign = 1.0f;
         bool reverseIsStuckEscape = false;
-        float starterTimer = 0.0f;
+        JTurnReverseState jturnState{};
+        StarterPulseState starterState{};
         int32_t prevGear = 2;
         int32_t lastCommandedGear = -99;
         float gearHoldTimer = 0.0f;

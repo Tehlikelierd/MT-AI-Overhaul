@@ -2485,16 +2485,7 @@ void UEBridge::WakeDistantVehicle(uintptr_t vehicle) const {
             if (tr) mt::api->process_event(tr, m_off.fnSetCompTick, p);
         }
     }
-    // Crank engine starter if distant vehicle's engine went to sleep (RPM < 200)
-    if (m_off.vehicle_EngineComp >= 0 && m_off.engine_HotState >= 0) {
-        uintptr_t eng = mt::get<uintptr_t>(vehicle + m_off.vehicle_EngineComp, 0);
-        if (eng) {
-            float rpm = mt::get<float>(eng + m_off.engine_HotState, 0.0f);
-            if (!std::isfinite(rpm) || rpm < 200.0f) {
-                SetEngineStarter(vehicle, true);
-            }
-        }
-    }
+    // V7: Starter cranking is managed exclusively by PolicePursuitDriver's pulse+cooldown state machine.
 }
 
 bool UEBridge::TeleportVehicleToRoad(uintptr_t vehicle, Vec3 roadLoc, float yawDeg, Vec3 initialVelCmS) const {
@@ -3099,6 +3090,7 @@ bool UEBridge::ApplyChassisPretuning(uintptr_t vehicle) {
 
     std::string clsLow = ToLowerAscii(mt::objName(mt::classOf(vehicle)));
     bool isZydro = (clsLow.find("zydro") != std::string::npos);
+    bool isNuke  = (clsLow.find("nuke") != std::string::npos);
     bool isMuhan = (clsLow.find("muhan") != std::string::npos);
     bool isDuro  = (clsLow.find("duro") != std::string::npos);
 
@@ -3230,7 +3222,8 @@ bool UEBridge::ApplyChassisPretuning(uintptr_t vehicle) {
             }
             ++fallbackCount;
         }
-        if (!engLanded && !isZydro && m_off.engine_EngineData >= 0 && m_partCatalog.v8EngineAsset) {
+        // V7: Keep Nuke GT's stock high-revving engine intact; swap 5.0L V8 into standard sedans/SUVs
+        if (!engLanded && !isZydro && !isNuke && m_off.engine_EngineData >= 0 && m_partCatalog.v8EngineAsset) {
             mt::wr(eng + m_off.engine_EngineData, &m_partCatalog.v8EngineAsset, sizeof(uintptr_t));
             ++fallbackCount;
         }
@@ -3557,7 +3550,117 @@ uintptr_t UEBridge::ResolvePoliceSuspectGEClass() const {
     return cls;
 }
 
+const char* PoliceSpawnKindName(PoliceSpawnKind kind) {
+    switch (kind) {
+        case PoliceSpawnKind::MuhanRhino:        return "Muhan_Police_C";
+        case PoliceSpawnKind::DuroRhino:         return "Duro_C";
+        case PoliceSpawnKind::PoliceSedan:       return "Police_C";
+        case PoliceSpawnKind::NukeGT:            return "NukePolice_C";
+        case PoliceSpawnKind::ZydroPolice:       return "Zydro_Police_C";
+        case PoliceSpawnKind::PoliceInterceptor: return "PoliceInterceptor1_C";
+        default:                                 return "Police_C";
+    }
+}
+
+uintptr_t UEBridge::ResolvePoliceVehicleClass(PoliceSpawnKind kind) const {
+    if (kind == PoliceSpawnKind::MuhanRhino) return ResolveMuhanPoliceClass();
+    if (kind == PoliceSpawnKind::DuroRhino)  return ResolveDuroClass();
+
+    std::atomic<uintptr_t>* cacheSlot = nullptr;
+    const char* shortName = nullptr;
+    const char* spawnMatch = nullptr;
+    const char* pkgPath1 = nullptr;
+    const wchar_t* assetPath1 = nullptr;
+    const char* pkgPath2 = nullptr;
+    const wchar_t* assetPath2 = nullptr;
+
+    switch (kind) {
+        case PoliceSpawnKind::PoliceSedan:
+            cacheSlot = &m_policeSedanClass;
+            shortName = "Police_C";
+            spawnMatch = "Police_C";
+            pkgPath1 = "/Game/Cars/Models/Police/Police";
+            assetPath1 = L"/Game/Cars/Models/Police/Police.Police_C";
+            break;
+        case PoliceSpawnKind::NukeGT:
+            cacheSlot = &m_nukePoliceClass;
+            shortName = "NukePolice_C";
+            spawnMatch = "NukePolice";
+            pkgPath1 = "/Game/Cars/Models/Nuke/NukePolice";
+            assetPath1 = L"/Game/Cars/Models/Nuke/NukePolice.NukePolice_C";
+            pkgPath2 = "/Game/Cars/Models/NukePolice/NukePolice";
+            assetPath2 = L"/Game/Cars/Models/NukePolice/NukePolice.NukePolice_C";
+            break;
+        case PoliceSpawnKind::ZydroPolice:
+            cacheSlot = &m_zydroPoliceClass;
+            shortName = "Zydro_Police_C";
+            spawnMatch = "Zydro_Police";
+            pkgPath1 = "/Game/Cars/Models/Zydro/Zydro_Police";
+            assetPath1 = L"/Game/Cars/Models/Zydro/Zydro_Police.Zydro_Police_C";
+            break;
+        case PoliceSpawnKind::PoliceInterceptor:
+            cacheSlot = &m_interceptorClass;
+            shortName = "PoliceInterceptor1_C";
+            spawnMatch = "PoliceInterceptor1";
+            pkgPath1 = "/Game/Cars/Models/PoliceInterceptor1/PoliceInterceptor1";
+            assetPath1 = L"/Game/Cars/Models/PoliceInterceptor1/PoliceInterceptor1.PoliceInterceptor1_C";
+            break;
+        default:
+            return 0;
+    }
+
+    uintptr_t cached = cacheSlot->load(std::memory_order_relaxed);
+    if (cached && mt::classOf(cached) != 0) return cached;
+
+    uintptr_t cls = mt::api->find_object("BlueprintGeneratedClass", shortName, pkgPath1);
+    if (!cls) cls = mt::api->find_object("BlueprintGeneratedClass", shortName, nullptr);
+
+    if (!cls && m_off.gs_AISpawnSystem >= 0 && m_off.aiSpawn_Settings >= 0) {
+        uintptr_t gs = m_gameState.load(std::memory_order_relaxed);
+        uintptr_t spawnSys = gs ? mt::get<uintptr_t>(gs + m_off.gs_AISpawnSystem, 0) : 0;
+        if (spawnSys) {
+            uintptr_t arrBase = spawnSys + m_off.aiSpawn_Settings;
+            uintptr_t arrData = mt::get<uintptr_t>(arrBase + 0x00, 0);
+            int32_t arrNum = mt::get<int32_t>(arrBase + 0x08, 0);
+            if (arrData && arrNum > 0 && arrNum <= 128) {
+                for (int32_t i = 0; i < arrNum; ++i) {
+                    uintptr_t vCls = mt::get<uintptr_t>(arrData + (uintptr_t)i * 0x120 + 0x10, 0);
+                    if (!vCls) continue;
+                    std::string vNm = mt::objName(vCls);
+                    if (kind == PoliceSpawnKind::PoliceSedan) {
+                        if (vNm == "Police_C") { cls = vCls; break; }
+                    } else if (vNm.find(spawnMatch) != std::string::npos) {
+                        cls = vCls;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!cls && assetPath1) {
+        cls = LoadBlueprintClassByPath(assetPath1, shortName, pkgPath1);
+    }
+    if (!cls && assetPath2) {
+        cls = LoadBlueprintClassByPath(assetPath2, shortName, pkgPath2);
+    }
+
+    if (cls) {
+        cacheSlot->store(cls, std::memory_order_relaxed);
+        MT_LOG("UEBridge::ResolvePoliceVehicleClass(%s) OK: %p (%s)",
+               shortName, (void*)cls, mt::objName(cls).c_str());
+    }
+    return cls;
+}
+
 uintptr_t UEBridge::SpawnGroundSnappedPoliceVehicle(bool isDuro, Vec3 rawRoadLoc, float yawDeg, float& outGroundZ) const {
+    return SpawnGroundSnappedPoliceVehicleKind(
+        isDuro ? PoliceSpawnKind::DuroRhino : PoliceSpawnKind::MuhanRhino,
+        rawRoadLoc, yawDeg, outGroundZ, Vec3{ 0.0f, 0.0f, 0.0f });
+}
+
+uintptr_t UEBridge::SpawnGroundSnappedPoliceVehicleKind(PoliceSpawnKind kind, Vec3 rawRoadLoc, float yawDeg,
+                                                        float& outGroundZ, Vec3 initialVelCmS) const {
     outGroundZ = rawRoadLoc.z;
     if (!m_off.spawnReady || !m_off.coreReady) return 0;
     uintptr_t world = m_world.load(std::memory_order_relaxed);
@@ -3571,17 +3674,19 @@ uintptr_t UEBridge::SpawnGroundSnappedPoliceVehicle(bool isDuro, Vec3 rawRoadLoc
                              Vec3{ rawRoadLoc.x, rawRoadLoc.y, rawRoadLoc.z - 1500.0f },
                              hitZ, normalZ) ||
         !ValidateGroundSnapZ(hitZ, rawRoadLoc.z, normalZ, 0.80f, 1000.0f)) {
-        MT_LOG("UEBridge::SpawnGroundSnappedPoliceVehicle rejected node (%.0f,%.0f,%.0f): hit=%.0f normZ=%.2f",
-               rawRoadLoc.x, rawRoadLoc.y, rawRoadLoc.z, hitZ, normalZ);
+        MT_LOG("UEBridge::SpawnGroundSnappedPoliceVehicleKind(%s) rejected node (%.0f,%.0f,%.0f): hit=%.0f normZ=%.2f",
+               PoliceSpawnKindName(kind), rawRoadLoc.x, rawRoadLoc.y, rawRoadLoc.z, hitZ, normalZ);
         return 0;
     }
     outGroundZ = hitZ;
 
-    uintptr_t vehClass = isDuro ? ResolveDuroClass() : ResolveMuhanPoliceClass();
+    uintptr_t vehClass = ResolvePoliceVehicleClass(kind);
     if (!vehClass) {
-        MT_LOG("UEBridge::SpawnGroundSnappedPoliceVehicle: %s class unavailable", isDuro ? "Duro_C" : "Muhan_Police_C");
+        MT_LOG("UEBridge::SpawnGroundSnappedPoliceVehicleKind: %s class unavailable", PoliceSpawnKindName(kind));
         return 0;
     }
+    bool isRhinoKind = (kind == PoliceSpawnKind::MuhanRhino || kind == PoliceSpawnKind::DuroRhino);
+    bool isDuro = (kind == PoliceSpawnKind::DuroRhino);
 
     // UE 5.5 LWC FTransform (0x60 bytes): FQuat (4 doubles @ +0x00), FVector Translation (+0x20), FVector Scale3D (+0x40)
     struct alignas(16) FTransformLWC {
@@ -3652,13 +3757,14 @@ uintptr_t UEBridge::SpawnGroundSnappedPoliceVehicle(bool isDuro, Vec3 rawRoadLoc
         }
     }
 
-    // 4. Zero velocity, wake Chaos physics, apply undercover look, pretuning & sirens
+    // 4. Set initial velocity (zero or rolling chase), wake Chaos physics, apply undercover look (Rhinos), pretuning & sirens
     uintptr_t root = (m_off.actor_RootComp >= 0) ? mt::get<uintptr_t>(actor + m_off.actor_RootComp, 0) : 0;
     if (root) {
+        double initVel[3] = { (double)initialVelCmS.x, (double)initialVelCmS.y, (double)initialVelCmS.z };
         double zeroVel[3] = { 0.0, 0.0, 0.0 };
         if (m_off.fnSetAllLinVel && m_off.offSLV_Vel >= 0) {
             alignas(16) unsigned char vp[0x30] = {};
-            std::memcpy(vp + m_off.offSLV_Vel, zeroVel, sizeof(zeroVel));
+            std::memcpy(vp + m_off.offSLV_Vel, initVel, sizeof(initVel));
             mt::api->process_event(root, m_off.fnSetAllLinVel, vp);
         }
         if (m_off.fnSetAllAngVel && m_off.offSAV_Vel >= 0) {
@@ -3668,12 +3774,15 @@ uintptr_t UEBridge::SpawnGroundSnappedPoliceVehicle(bool isDuro, Vec3 rawRoadLoc
         }
     }
     WakeDistantVehicle(actor);
-    bool undercover = ApplyUndercoverLook(actor, isDuro);
+    bool undercover = isRhinoKind ? ApplyUndercoverLook(actor, isDuro) : false;
     const_cast<UEBridge*>(this)->ApplyChassisPretuning(actor);
     WakeDistantVehicle(actor);
+    if (std::hypot(initialVelCmS.x, initialVelCmS.y) > 400.0f && kind != PoliceSpawnKind::ZydroPolice) {
+        SetTransmissionGear(actor, 3, true); // 2nd gear for rolling start
+    }
     SetSirenState(actor, true);
-    MT_LOG("UEBridge::SpawnGroundSnappedPoliceVehicle OK: %s actor=%p undercover=%d gz=%.0f normZ=%.2f yaw=%.1f",
-           isDuro ? "Duro_C" : "Muhan_Police_C", (void*)actor, (int)undercover, hitZ, normalZ, yawDeg);
+    MT_LOG("UEBridge::SpawnGroundSnappedPoliceVehicleKind OK: %s actor=%p undercover=%d gz=%.0f normZ=%.2f yaw=%.1f",
+           PoliceSpawnKindName(kind), (void*)actor, (int)undercover, hitZ, normalZ, yawDeg);
     return actor;
 }
 
@@ -3703,6 +3812,10 @@ void UEBridge::InvalidateWorldCaches() {
     m_muhanPoliceClass.store(0, std::memory_order_relaxed);
     m_muhanCivClass.store(0, std::memory_order_relaxed);
     m_duroClass.store(0, std::memory_order_relaxed);
+    m_policeSedanClass.store(0, std::memory_order_relaxed);
+    m_nukePoliceClass.store(0, std::memory_order_relaxed);
+    m_zydroPoliceClass.store(0, std::memory_order_relaxed);
+    m_interceptorClass.store(0, std::memory_order_relaxed);
     m_policeCtrlBPClass.store(0, std::memory_order_relaxed);
     m_policeSuspectGEClass.store(0, std::memory_order_relaxed);
     m_modPursuitActive.store(false, std::memory_order_relaxed);
